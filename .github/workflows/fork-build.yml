@@ -1,0 +1,76 @@
+# Builds this fork's linux-amd64 ttc and ttcd from the branch and publishes
+# them as a pre-release, for Agent Substrate's fork e2e lane to download. The
+# daily release workflow only runs on the default branch and is not enabled on
+# this fork. Not for upstream.
+
+name: Fork build
+
+"on":
+  push:
+    branches: [claude/beautiful-bohr-ml718e]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    # As ttc-release.yml's Linux jobs.
+    container:
+      image: ubuntu:22.04
+      volumes:
+        - /usr/share/dotnet:/runner-free/dotnet
+        - /usr/local/lib/android:/runner-free/android
+        - /opt/ghc:/runner-free/ghc
+        - /opt/hostedtoolcache:/runner-free/toolcache
+    env:
+      CI_BAZEL_DISK_CACHE_SIZE: 3G
+      RELEASE: "1"
+      RELEASE_TAG: fork-${{ github.sha }}
+    steps:
+      - name: Free disk space
+        run: rm -rf /runner-free/*/* || true
+      - name: Install git
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates git >/dev/null
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ci-cache
+          key: ttc-bazel-linux-amd64-v1-${{ github.sha }}
+          restore-keys: ttc-bazel-linux-amd64-v1-
+      - run: tools/ci/ci.sh setup
+      - run: tools/ci/ci.sh release-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ttc-linux-amd64
+          path: ci-out/release/
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      TAG: fork-${{ github.sha }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ttc-linux-amd64
+          path: release
+      - name: Publish the pre-release
+        run: |
+          cd release
+          ls -l
+          sha256sum -- * | tee SHA256SUMS
+          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
+            --prerelease --title "Fork build ${GITHUB_SHA::12}" \
+            --notes "linux-amd64 build of ${GITHUB_SHA}, with the port-forward fix for sandboxes that have no root container. For Agent Substrate CI." \
+            ./*
