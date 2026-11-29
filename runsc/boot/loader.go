@@ -3306,7 +3306,9 @@ func (l *Loader) portForward(opts *sentryapi.PortForwardOpts) error {
 		return fmt.Errorf("selecting branch %q: %w", branchID, err)
 	}
 	defer done()
-	if branch.k.GlobalInit() == nil {
+	// A sandbox with no root container has no global init. Its containers'
+	// tasks are in the root PID namespace.
+	if branch.k.GlobalInit() == nil && branch.k.RootPIDNamespace().NumTasksPerContainer(cid) == 0 {
 		return fmt.Errorf("container %q is not started in branch %q", cid, branchID)
 	}
 
